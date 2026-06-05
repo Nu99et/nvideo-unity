@@ -241,6 +241,7 @@ jobs:
 
       - name: Verify mediandk linkage
         run: |
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           llvm-readelf -d target/aarch64-linux-android/release/libnvideo_unity.so | grep -q mediandk \
             && echo "OK: mediandk linked" \
             || { echo "FAIL: mediandk NOT linked"; llvm-readelf -d target/aarch64-linux-android/release/libnvideo_unity.so | grep NEEDED; exit 1; }
