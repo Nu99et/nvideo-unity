@@ -1,0 +1,273 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # ═══════════════════════════════════════════════════════════════
+  #  Windows x86_64 — vcpkg static-md，零 ffmpeg DLL 依赖
+  # ═══════════════════════════════════════════════════════════════
+  windows-x86_64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore vcpkg cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\vcpkg\installed
+            C:\vcpkg\buildtrees
+          key: vcpkg-ffmpeg-x64-windows-static-md-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: vcpkg-ffmpeg-x64-windows-static-md-
+
+      - name: Install FFmpeg (vcpkg)
+        run: vcpkg install ffmpeg[core,avcodec,avformat,swscale,swresample]:x64-windows-static-md
+
+      - name: Build
+        run: |
+          $env:FFMPEG_DIR = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md"
+          cargo build --release
+
+      - name: Check dependencies (no av*.dll)
+        run: dumpbin /dependents target\release\nvideo_unity.dll
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: target/release/nvideo_unity.dll
+
+  # ═══════════════════════════════════════════════════════════════
+  #  Linux x86_64 — apt ffmpeg-dev
+  # ═══════════════════════════════════════════════════════════════
+  linux-x86_64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install FFmpeg dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libavcodec-dev libavformat-dev libswscale-dev libswresample-dev pkg-config
+
+      - name: Build
+        run: cargo build --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: target/release/libnvideo_unity.so
+
+  # ═══════════════════════════════════════════════════════════════
+  #  macOS x86_64 (Intel)
+  # ═══════════════════════════════════════════════════════════════
+  macos-x86_64:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Restore Homebrew cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/Homebrew
+            /usr/local/Cellar/ffmpeg*
+          key: brew-ffmpeg-x86_64-${{ runner.os }}
+
+      - name: Install FFmpeg
+        run: brew install ffmpeg
+
+      - name: Build
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x86_64
+          path: target/x86_64-apple-darwin/release/libnvideo_unity.dylib
+
+  # ═══════════════════════════════════════════════════════════════
+  #  macOS arm64 (Apple Silicon)
+  # ═══════════════════════════════════════════════════════════════
+  macos-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Restore Homebrew cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/homebrew
+            /opt/homebrew/Cellar/ffmpeg*
+          key: brew-ffmpeg-arm64-${{ runner.os }}
+
+      - name: Install FFmpeg
+        run: brew install ffmpeg
+
+      - name: Build
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: target/aarch64-apple-darwin/release/libnvideo_unity.dylib
+
+  # ═══════════════════════════════════════════════════════════════
+  #  iOS arm64 — 静态库 (.a)，从源码编 FFmpeg for iOS
+  # ═══════════════════════════════════════════════════════════════
+  ios-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Restore FFmpeg for iOS cache
+        uses: actions/cache@v4
+        id: cache-ffmpeg-ios
+        with:
+          path: ffmpeg-ios
+          key: ffmpeg-ios-arm64-8.1-v2
+
+      - name: Build FFmpeg for iOS
+        if: steps.cache-ffmpeg-ios.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/kewlbear/FFmpeg-iOS-build-script.git ffmpeg-build
+          cd ffmpeg-build
+          FFMPEG_LIBRARY_VERSION=8.1 ./build-ffmpeg.sh arm64
+          mkdir -p "${{ github.workspace }}/ffmpeg-ios"/{lib,include}
+          cp -a thin/arm64/lib/*.a "${{ github.workspace }}/ffmpeg-ios/lib/"
+          cp -a thin/arm64/include/* "${{ github.workspace }}/ffmpeg-ios/include/"
+
+      - name: Build
+        env:
+          FFMPEG_LIB_DIR: ${{ github.workspace }}/ffmpeg-ios/lib
+          FFMPEG_INCLUDE_DIR: ${{ github.workspace }}/ffmpeg-ios/include
+        run: cargo build --release --target aarch64-apple-ios
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-arm64
+          path: target/aarch64-apple-ios/release/libnvideo_unity.a
+
+  # ═══════════════════════════════════════════════════════════════
+  #  Android arm64 — NDK + vcpkg
+  # ═══════════════════════════════════════════════════════════════
+  android-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          local-cache: true
+
+      - name: Restore vcpkg cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/share/vcpkg/installed
+            /usr/local/share/vcpkg/buildtrees
+          key: vcpkg-ffmpeg-arm64-android-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: vcpkg-ffmpeg-arm64-android-
+
+      - name: Install FFmpeg (vcpkg)
+        run: vcpkg install ffmpeg[core,avcodec,avformat,swscale,swresample]:arm64-android
+
+      - name: Configure Rust linker
+        run: |
+          mkdir -p .cargo
+          cat > .cargo/config.toml << 'EOF'
+          [target.aarch64-linux-android]
+          linker = "aarch64-linux-android21-clang"
+          EOF
+
+      - name: Build
+        env:
+          FFMPEG_DIR: /usr/local/share/vcpkg/installed/arm64-android
+        run: |
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          cargo build --release --target aarch64-linux-android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64
+          path: target/aarch64-linux-android/release/libnvideo_unity.so
+
+  # ═══════════════════════════════════════════════════════════════
+  #  打 tag 时自动发布 release
+  # ═══════════════════════════════════════════════════════════════
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs:
+      - windows-x86_64
+      - linux-x86_64
+      - macos-x86_64
+      - macos-arm64
+      - ios-arm64
+      - android-arm64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Organize per platform
+        run: |
+          mkdir -p output/windows/x86_64
+          mkdir -p output/linux/x86_64
+          mkdir -p output/macos/x86_64
+          mkdir -p output/macos/arm64
+          mkdir -p output/ios/arm64
+          mkdir -p output/android/arm64
+
+          cp artifacts/windows-x86_64/nvideo_unity.dll         output/windows/x86_64/
+          cp artifacts/linux-x86_64/libnvideo_unity.so         output/linux/x86_64/
+          cp artifacts/macos-x86_64/libnvideo_unity.dylib      output/macos/x86_64/
+          cp artifacts/macos-arm64/libnvideo_unity.dylib       output/macos/arm64/
+          cp artifacts/ios-arm64/libnvideo_unity.a             output/ios/arm64/
+          cp artifacts/android-arm64/libnvideo_unity.so        output/android/arm64/
+
+      - name: Create release archive
+        run: |
+          cd output
+          zip -r ../nvideo-unity-all-platforms.zip .
+
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: output/nvideo-unity-all-platforms.zip

@@ -1,0 +1,10 @@
+[package]
+name = "nvideo-unity"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ffmpeg-sys-next = { version = "8.1.0", default-features = false, features = ["avformat", "avcodec", "swscale", "swresample", "static"] }
