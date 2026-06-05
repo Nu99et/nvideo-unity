@@ -12,7 +12,7 @@ env:
 
 jobs:
   # ═══════════════════════════════════════════════════════════════
-  #  Windows x86_64 — vcpkg static-md，零 ffmpeg DLL 依赖
+  #  Windows x86_64
   # ═══════════════════════════════════════════════════════════════
   windows-x86_64:
     runs-on: windows-latest
@@ -39,16 +39,13 @@ jobs:
           $env:FFMPEG_DIR = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md"
           cargo build --release
 
-      - name: Check dependencies (no av*.dll)
-        run: dumpbin /dependents target\release\nvideo_unity.dll
-
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64
           path: target/release/nvideo_unity.dll
 
   # ═══════════════════════════════════════════════════════════════
-  #  Linux x86_64 — apt ffmpeg-dev
+  #  Linux x86_64 — vcpkg static
   # ═══════════════════════════════════════════════════════════════
   linux-x86_64:
     runs-on: ubuntu-latest
@@ -58,12 +55,21 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install FFmpeg dev
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libavcodec-dev libavformat-dev libswscale-dev libswresample-dev pkg-config
+      - name: Restore vcpkg cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/share/vcpkg/installed
+            /usr/local/share/vcpkg/buildtrees
+          key: vcpkg-ffmpeg-x64-linux-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: vcpkg-ffmpeg-x64-linux-
+
+      - name: Install FFmpeg (vcpkg)
+        run: vcpkg install ffmpeg[core,avcodec,avformat,swscale,swresample]
 
       - name: Build
+        env:
+          FFMPEG_DIR: /usr/local/share/vcpkg/installed/x64-linux
         run: cargo build --release
 
       - uses: actions/upload-artifact@v4
@@ -72,7 +78,7 @@ jobs:
           path: target/release/libnvideo_unity.so
 
   # ═══════════════════════════════════════════════════════════════
-  #  macOS x86_64 (Intel)
+  #  macOS x86_64 (Intel) — vcpkg static
   # ═══════════════════════════════════════════════════════════════
   macos-x86_64:
     runs-on: macos-13
@@ -84,18 +90,21 @@ jobs:
         with:
           targets: x86_64-apple-darwin
 
-      - name: Restore Homebrew cache
+      - name: Restore vcpkg cache
         uses: actions/cache@v4
         with:
           path: |
-            /usr/local/Homebrew
-            /usr/local/Cellar/ffmpeg*
-          key: brew-ffmpeg-x86_64-${{ runner.os }}
+            /usr/local/share/vcpkg/installed
+            /usr/local/share/vcpkg/buildtrees
+          key: vcpkg-ffmpeg-x64-osx-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: vcpkg-ffmpeg-x64-osx-
 
-      - name: Install FFmpeg
-        run: brew install ffmpeg
+      - name: Install FFmpeg (vcpkg)
+        run: vcpkg install ffmpeg[core,avcodec,avformat,swscale,swresample]:x64-osx
 
       - name: Build
+        env:
+          FFMPEG_DIR: /usr/local/share/vcpkg/installed/x64-osx
         run: cargo build --release --target x86_64-apple-darwin
 
       - uses: actions/upload-artifact@v4
@@ -104,7 +113,7 @@ jobs:
           path: target/x86_64-apple-darwin/release/libnvideo_unity.dylib
 
   # ═══════════════════════════════════════════════════════════════
-  #  macOS arm64 (Apple Silicon)
+  #  macOS arm64 (Apple Silicon) — vcpkg static
   # ═══════════════════════════════════════════════════════════════
   macos-arm64:
     runs-on: macos-latest
@@ -116,18 +125,21 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
-      - name: Restore Homebrew cache
+      - name: Restore vcpkg cache
         uses: actions/cache@v4
         with:
           path: |
-            /opt/homebrew
-            /opt/homebrew/Cellar/ffmpeg*
-          key: brew-ffmpeg-arm64-${{ runner.os }}
+            /usr/local/share/vcpkg/installed
+            /usr/local/share/vcpkg/buildtrees
+          key: vcpkg-ffmpeg-arm64-osx-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: vcpkg-ffmpeg-arm64-osx-
 
-      - name: Install FFmpeg
-        run: brew install ffmpeg
+      - name: Install FFmpeg (vcpkg)
+        run: vcpkg install ffmpeg[core,avcodec,avformat,swscale,swresample]:arm64-osx
 
       - name: Build
+        env:
+          FFMPEG_DIR: /usr/local/share/vcpkg/installed/arm64-osx
         run: cargo build --release --target aarch64-apple-darwin
 
       - uses: actions/upload-artifact@v4
@@ -136,10 +148,12 @@ jobs:
           path: target/aarch64-apple-darwin/release/libnvideo_unity.dylib
 
   # ═══════════════════════════════════════════════════════════════
-  #  iOS arm64 — 静态库 (.a)，从源码编 FFmpeg for iOS
+  #  iOS arm64 — 静态库 (.a)，直接下载解压 FFmpeg 8.1
   # ═══════════════════════════════════════════════════════════════
   ios-arm64:
     runs-on: macos-latest
+    env:
+      IOS_FFMPEG: ${{ github.workspace }}/ffmpeg-ios
     steps:
       - uses: actions/checkout@v4
 
@@ -153,22 +167,25 @@ jobs:
         id: cache-ffmpeg-ios
         with:
           path: ffmpeg-ios
-          key: ffmpeg-ios-arm64-8.1-v2
+          key: ffmpeg-ios-arm64-8.1-v3
 
       - name: Build FFmpeg for iOS
         if: steps.cache-ffmpeg-ios.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 https://github.com/kewlbear/FFmpeg-iOS-build-script.git ffmpeg-build
-          cd ffmpeg-build
-          FFMPEG_LIBRARY_VERSION=8.1 ./build-ffmpeg.sh arm64
-          mkdir -p "${{ github.workspace }}/ffmpeg-ios"/{lib,include}
-          cp -a thin/arm64/lib/*.a "${{ github.workspace }}/ffmpeg-ios/lib/"
-          cp -a thin/arm64/include/* "${{ github.workspace }}/ffmpeg-ios/include/"
+          brew install yasm
+          curl -L https://github.com/kewlbear/FFmpeg-iOS-build-script/raw/master/build-ffmpeg.sh -o build-ffmpeg.sh
+          chmod +x build-ffmpeg.sh
+          FFMPEG_DOWNLOAD_URL=https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz \
+          FFMPEG_LIBRARY_VERSION=8.1 \
+          ./build-ffmpeg.sh arm64
+          mkdir -p "$IOS_FFMPEG"/{lib,include}
+          cp -a thin/arm64/lib/*.a "$IOS_FFMPEG/lib/"
+          cp -a thin/arm64/include/* "$IOS_FFMPEG/include/"
 
       - name: Build
         env:
-          FFMPEG_LIB_DIR: ${{ github.workspace }}/ffmpeg-ios/lib
-          FFMPEG_INCLUDE_DIR: ${{ github.workspace }}/ffmpeg-ios/include
+          FFMPEG_LIB_DIR: ${{ env.IOS_FFMPEG }}/lib
+          FFMPEG_INCLUDE_DIR: ${{ env.IOS_FFMPEG }}/include
         run: cargo build --release --target aarch64-apple-ios
 
       - uses: actions/upload-artifact@v4
